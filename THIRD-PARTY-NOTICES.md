@@ -15,8 +15,8 @@
 
 ## Harness Leaderboard
 
-- 页面：<https://huggingface.co/spaces/joelniklaus/harness-leaderboard>
-- 仓库：<https://huggingface.co/spaces/joelniklaus/harness-leaderboard>
+- 页面：<https://huggingface.co/spaces/harness-hub/harness-leaderboard>
+- 仓库：<https://huggingface.co/spaces/harness-hub/harness-leaderboard>
 - 许可：Apache-2.0（见上游仓库）
 - 使用字段：同一开源模型在多个 coding-agent harness 下的 overall 分数、通过率、
   置信区间、每次通过成本、耗时与两个基准（Terminal-Bench 2.1、Deep-SWE）的拆分。

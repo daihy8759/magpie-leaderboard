@@ -1,10 +1,12 @@
 (function () {
   'use strict';
 
-  const AA = window.AA_DATA;
-  const H = window.HARNESS_DATA;
+  let AA = window.AA_DATA;
+  let H = window.HARNESS_DATA;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const agentModels = () => globalThis.LB_AGENT_FILTER?.models(H) ?? H.models;
+  const agentRows = () => globalThis.LB_AGENT_FILTER?.rows(H) ?? H.rows;
 
   if (!AA || !H) {
     document.body.innerHTML =
@@ -34,17 +36,222 @@
     view: 'overview',
     theme: 'system',
     hostDark: null,
+    liveAt: null,
+    refreshing: false,
     query: '',
     scope: 'all',
     creator: 'all',
     sort: 'intelligence',
-    agentModel: H.models[0]?.id ?? null,
+    agentModel: agentModels()[0]?.id ?? null,
     scatterMetric: 'price',
     scatterScope: 'all',
   };
 
+  const SERVICE_PORT = 3490;
+  let toastTimer = null;
   let preferencesTouched = false;
   let lastFocused = null;
+
+  /* ------------------------------------------------------------------ */
+  /* live data                                                           */
+  /* ------------------------------------------------------------------ */
+
+  function isLocalPage() {
+    const host = String(globalThis.location?.hostname || '')
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    return (
+      !host ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.endsWith('.localhost')
+    );
+  }
+
+  function serviceEndpoint(path) {
+    const configured = globalThis.magpie?.service;
+    let base;
+    if (configured) {
+      try {
+        base = new URL(configured, globalThis.location?.href || 'http://127.0.0.1/');
+      } catch {
+        return null;
+      }
+    } else if (isLocalPage()) {
+      base = new URL(`http://127.0.0.1:${SERVICE_PORT}/`);
+    } else {
+      return null;
+    }
+    if (!base.pathname.endsWith('/')) base.pathname += '/';
+    return new URL(String(path).replace(/^\/+/, ''), base).href;
+  }
+
+  async function serviceRequest(path, { method = 'GET', timeout = 4000, body } = {}) {
+    const url = serviceEndpoint(path);
+    if (!url) throw new Error('当前环境未连接数据服务');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, {
+        method,
+        cache: 'no-store',
+        credentials: 'omit',
+        headers: {
+          accept: 'application/json',
+          ...(body == null ? {} : { 'content-type': 'application/json' }),
+        },
+        body,
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(payload?.error?.message || `数据服务 HTTP ${response.status}`);
+      }
+      return payload;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw new Error('请求超时');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function isSnapshot(payload) {
+    return Boolean(
+      payload &&
+        payload.aa &&
+        Array.isArray(payload.aa.models) &&
+        payload.aa.models.length > 0 &&
+        payload.harness &&
+        Array.isArray(payload.harness.models) &&
+        payload.harness.models.length > 0 &&
+        Array.isArray(payload.harness.harnesses) &&
+        payload.harness.harnesses.length > 0 &&
+        Array.isArray(payload.harness.rows) &&
+        payload.harness.rows.length > 0,
+    );
+  }
+
+  function formatMoment(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value ?? '—');
+    return date.toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+
+  function dataStamp() {
+    return state.liveAt ? formatMoment(state.liveAt) : AA.fetchedAt;
+  }
+
+  function updateDataStatus() {
+    const status = $('#data-status');
+    const label = $('#data-label');
+    const time = $('#snapshot-date');
+    if (!status || !label || !time) return;
+    const live = Boolean(state.liveAt);
+    status.classList.toggle('is-live', live);
+    label.textContent = live ? '最新' : '快照';
+    time.textContent = live ? formatMoment(state.liveAt) : AA.fetchedAt;
+    time.dateTime = live ? state.liveAt : AA.fetchedAt;
+    status.title = live
+      ? `最近刷新 ${formatMoment(state.liveAt)}`
+      : '随包快照；点击刷新抓取最新数据';
+  }
+
+  function showToast(message, { error = false, duration = 4200 } = {}) {
+    const toast = $('#toast');
+    if (!toast) return;
+    clearTimeout(toastTimer);
+    toast.textContent = message;
+    toast.classList.toggle('is-error', error);
+    toast.hidden = false;
+    toastTimer = setTimeout(() => {
+      toast.hidden = true;
+    }, duration);
+  }
+
+  function applySnapshot(payload) {
+    if (!isSnapshot(payload)) return false;
+    const incoming = Date.parse(payload.refreshedAt);
+    const current = Date.parse(state.liveAt);
+    if (Number.isFinite(incoming) && Number.isFinite(current) && incoming < current) return false;
+    AA = payload.aa;
+    H = payload.harness;
+    state.liveAt = payload.refreshedAt || new Date().toISOString();
+    const models = agentModels();
+    if (!models.some((model) => model.id === state.agentModel)) {
+      state.agentModel = models[0]?.id ?? null;
+    }
+    if (state.creator !== 'all' && !AA.models.some((model) => model.creator === state.creator)) {
+      state.creator = 'all';
+    }
+    closeModal();
+    fillCreatorFilter();
+    updateDataStatus();
+    renderOverview();
+    renderModels();
+    renderAgents();
+    return true;
+  }
+
+  function setRefreshing(refreshing) {
+    state.refreshing = refreshing;
+    const button = $('#refresh-data');
+    if (!button) return;
+    button.disabled = refreshing;
+    button.classList.toggle('is-busy', refreshing);
+    button.setAttribute('aria-busy', String(refreshing));
+    button.title = refreshing ? '正在抓取两个上游的最新数据…' : '抓取最新数据';
+    button.setAttribute('aria-label', button.title);
+  }
+
+  async function refreshData() {
+    if (state.refreshing) return;
+    setRefreshing(true);
+    showToast('正在抓取 Artificial Analysis 与 Harness Leaderboard…', { duration: 12000 });
+    try {
+      const payload = await serviceRequest('api/refresh', {
+        method: 'POST',
+        body: '{}',
+        timeout: 75_000,
+      });
+      if (!applySnapshot(payload)) throw new Error('数据服务返回的结构不完整');
+      showToast(`已更新：${AA.total} 个模型 · ${agentRows().length} 个 Agent 组合`);
+    } catch (error) {
+      showToast(`刷新失败：${String(error?.message || error)}`, {
+        error: true,
+        duration: 8000,
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function loadCachedData() {
+    if (globalThis.magpie && !globalThis.magpie.service) {
+      try {
+        await Promise.race([
+          Promise.resolve(globalThis.magpie.ready),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      } catch {
+        // Start without the service when the host never answers.
+      }
+    }
+    try {
+      const payload = await serviceRequest('api/data', { timeout: 2500 });
+      applySnapshot(payload);
+    } catch {
+      // The bundled snapshot remains the fallback when the service is absent.
+    }
+  }
 
   /* ------------------------------------------------------------------ */
   /* formatting                                                          */
@@ -138,6 +345,30 @@
 
   function modelById(id) {
     return H.models.find((item) => item.id === id);
+  }
+
+  function visibleHarnessAverages(rows = agentRows()) {
+    const averages = new Map();
+    for (const harness of H.harnesses) {
+      const rates = rows
+        .filter((row) => row.harness === harness.id && row.rate != null)
+        .map((row) => row.rate);
+      averages.set(
+        harness.id,
+        rates.length
+          ? Math.round((rates.reduce((sum, value) => sum + value, 0) / rates.length) * 10) / 10
+          : null,
+      );
+    }
+    return averages;
+  }
+
+  function sortedHarnesses(rows = agentRows()) {
+    const averages = visibleHarnessAverages(rows);
+    return [...H.harnesses].sort(
+      (a, b) =>
+        (averages.get(b.id) ?? 0) - (averages.get(a.id) ?? 0) || a.id.localeCompare(b.id),
+    );
   }
 
   /* ------------------------------------------------------------------ */
@@ -262,14 +493,17 @@
   function renderOverview() {
     const topModel = AA.models[0];
     const topOpen = AA.models.find((model) => model.open);
-    const bestRateRow = H.rows.reduce(
+    const visibleRows = agentRows();
+    const bestRateRow = visibleRows.reduce(
       (best, row) =>
         row.rate != null && (!best || row.rate > best.rate) ? row : best,
       null,
     );
     const bestRateModel = bestRateRow ? modelById(bestRateRow.model) : null;
     const bestRateHarness = bestRateRow ? harnessById(bestRateRow.harness) : null;
-    const topHarness = H.harnesses[0];
+    const harnessRates = visibleHarnessAverages(visibleRows);
+    const topHarness = sortedHarnesses(visibleRows)[0] ?? null;
+    const topHarnessRate = topHarness ? harnessRates.get(topHarness.id) : null;
     const openShare = Math.round((AA.openCount / AA.total) * 100);
 
     const topRows = AA.models
@@ -302,9 +536,9 @@
       )
       .join('');
 
-    const agentColumns = H.models
+    const agentColumns = agentModels()
       .map((model) => {
-        const rows = H.rows
+        const rows = visibleRows
           .filter((row) => row.model === model.id)
           .sort((a, b) => (a.overallRank ?? 99) - (b.overallRank ?? 99) || b.overall - a.overall)
           .slice(0, 3);
@@ -349,11 +583,11 @@
             <span>${AA.total} 个模型</span>
             <span>${AA.openCount} 个开源权重</span>
             <span>${AA.creators} 家厂商</span>
-            <span>${H.rows.length} 个 Agent 组合</span>
+            <span>${visibleRows.length} 个 Agent 组合</span>
           </p>
         </div>
         <aside class="hero-board" aria-label="当前榜首">
-          <header class="hero-board-head"><span>当前榜首</span><span>快照 ${esc(AA.fetchedAt)}</span></header>
+          <header class="hero-board-head"><span>当前榜首</span><span>${state.liveAt ? '最新' : '快照'} ${esc(dataStamp())}</span></header>
           <div class="hero-leader">
             <div class="hero-leader-top"><span class="hero-leader-rank">01</span>综合智能</div>
             <strong class="hero-leader-name">${esc(topModel?.name ?? '—')}</strong>
@@ -376,8 +610,8 @@
             </div>
           </div>
           <footer class="hero-board-foot">
-            <span>${H.models.length} 个底座 × ${H.harnesses.length} 套外壳</span>
-            <span>离线快照</span>
+            <span>${agentModels().length} 个主流底座 × ${H.harnesses.length} 套外壳</span>
+            <span>${state.liveAt ? '最新数据' : '离线快照'}</span>
           </footer>
         </aside>
       </section>
@@ -442,7 +676,7 @@
             <button class="link-button" type="button" data-go="agents">进入战场 →</button>
           </header>
           <div class="agent-highlight">${agentColumns}</div>
-          <p class="footnote" style="margin-top:12px">跨模型平均通过率最高的是 <strong style="color:var(--ink)">${esc(topHarness?.name ?? '—')}</strong>（${pct(topHarness?.averageRate)}）。模型内的 overall 冠军可能不同，因为它把成本效率也算进了 50%。</p>
+          <p class="footnote" style="margin-top:12px">跨模型平均通过率最高的是 <strong style="color:var(--ink)">${esc(topHarness?.name ?? '—')}</strong>（${pct(topHarnessRate)}）。模型内的 overall 冠军可能不同，因为它把成本效率也算进了 50%。</p>
         </section>
       </div>`;
 
@@ -701,6 +935,7 @@
     select.innerHTML = `<option value="all">全部厂商</option>${creators
       .map((creator) => `<option value="${esc(creator)}">${esc(creator)}</option>`)
       .join('')}`;
+    select.value = state.creator;
   }
 
   function filteredModels() {
@@ -738,7 +973,7 @@
     const count = $('#model-count');
     if (!tbody) return;
 
-    count.textContent = `${models.length} 个模型 · ${AA.openCount} 个开源 · ${AA.creators} 家厂商 · 快照 ${AA.fetchedAt}`;
+    count.textContent = `${models.length} 个模型 · ${AA.openCount} 个开源 · ${AA.creators} 家厂商 · ${state.liveAt ? '更新' : '快照'} ${dataStamp()}`;
     empty.hidden = models.length > 0;
 
     tbody.innerHTML = models
@@ -868,7 +1103,7 @@
       <div class="modal-bars">${bars}</div>
       <div class="modal-foot">
         <a href="https://artificialanalysis.ai/models/${encodeURIComponent(model.slug)}" target="_blank" rel="noreferrer">在 Artificial Analysis 查看 ↗</a>
-        <span>${model.priceIn != null ? `输入 ${price(model.priceIn)} · 输出 ${price(model.priceOut)} · 缓存 ${model.cacheHit == null ? '—' : price(model.cacheHit)} / 1M` : '无公开标价'} · 快照 ${AA.fetchedAt}</span>
+        <span>${model.priceIn != null ? `输入 ${price(model.priceIn)} · 输出 ${price(model.priceOut)} · 缓存 ${model.cacheHit == null ? '—' : price(model.cacheHit)} / 1M` : '无公开标价'} · ${state.liveAt ? '更新' : '快照'} ${dataStamp()}</span>
       </div>`;
 
     const modal = $('#modal');
@@ -899,20 +1134,23 @@
   }
 
   function renderAgents() {
-    if (!H.models.some((model) => model.id === state.agentModel)) {
-      state.agentModel = H.models[0]?.id ?? null;
+    const models = agentModels();
+    const visibleRows = agentRows();
+    const harnessRates = visibleHarnessAverages(visibleRows);
+    const harnesses = sortedHarnesses(visibleRows);
+    if (!models.some((model) => model.id === state.agentModel)) {
+      state.agentModel = models[0]?.id ?? null;
     }
-    const model = modelById(state.agentModel) || H.models[0];
-    const rows = H.rows
+    const model = modelById(state.agentModel) || models[0];
+    const rows = visibleRows
       .filter((row) => row.model === model.id)
       .sort((a, b) => (a.overallRank ?? 99) - (b.overallRank ?? 99) || b.overall - a.overall);
-    const best = rows[0];
-    const totalCellScores = H.rows.map((row) => row.rate).filter((value) => value != null);
+    const totalCellScores = visibleRows.map((row) => row.rate).filter((value) => value != null);
     const cellMin = Math.min(...totalCellScores);
     const cellMax = Math.max(...totalCellScores);
     const dark = document.documentElement.dataset.lbTheme === 'dark';
 
-    const switchHtml = H.models
+    const switchHtml = models
       .map(
         (item) => `
         <button class="model-choice ${item.id === model.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === model.id}" data-agent-model="${esc(item.id)}">
@@ -952,10 +1190,12 @@
       })
       .join('');
 
-    const heatRows = H.harnesses
+    const heatRows = harnesses
       .map((harness) => {
-        const cells = H.models.map((item) => {
-          const row = H.rows.find((entry) => entry.model === item.id && entry.harness === harness.id);
+        const cells = models.map((item) => {
+          const row = visibleRows.find(
+            (entry) => entry.model === item.id && entry.harness === harness.id,
+          );
           if (!row || row.rate == null) {
             return '<div class="hm-cell" style="background:var(--surface-3);color:var(--faint)">—</div>';
           }
@@ -968,7 +1208,7 @@
       })
       .join('');
 
-    const heatHeads = H.models
+    const heatHeads = models
       .map((item) => `<span class="hm-head">${esc(item.name)}</span>`)
       .join('');
 
@@ -1017,20 +1257,20 @@
               <p class="card-sub">跨模型可比的是通过率，不是模型内的 overall；点击任意格切换模型</p>
             </div>
           </header>
-          <div class="heatmap" style="--cols:${H.models.length};--hm-low:${lowColor};--hm-high:${highColor}">
+          <div class="heatmap" style="--cols:${models.length};--hm-low:${lowColor};--hm-high:${highColor}">
             <span class="hm-head"></span>${heatHeads}
             ${heatRows}
           </div>
           <div class="heatmap-legend"><span>${num(cellMin)}%</span><span class="ramp"></span><span>${num(cellMax)}%</span></div>
           <div class="hm-averages">
             <p>跨模型平均通过率</p>
-            ${H.harnesses
+            ${harnesses
               .map(
                 (harness) => `
                 <div class="hm-avg-row">
                   <span>${esc(harness.name)}</span>
-                  <span class="mini-track"><i style="width:${barWidth(harness.averageRate, 100)}%;background:${esc(harness.color)}"></i></span>
-                  <b>${num(harness.averageRate)}%</b>
+                  <span class="mini-track"><i style="width:${barWidth(harnessRates.get(harness.id), 100)}%;background:${esc(harness.color)}"></i></span>
+                  <b>${num(harnessRates.get(harness.id))}%</b>
                 </div>`,
               )
               .join('')}
@@ -1087,6 +1327,7 @@
       });
     });
     $('#theme-toggle')?.addEventListener('click', cycleTheme);
+    $('#refresh-data')?.addEventListener('click', refreshData);
 
     const overview = $('#view-overview');
     overview.addEventListener('click', (event) => {
@@ -1170,7 +1411,7 @@
     const hostTheme = await hostReady;
     if (hostTheme && typeof hostTheme.dark === 'boolean') state.hostDark = hostTheme.dark;
 
-    $('#snapshot-date').textContent = AA.fetchedAt;
+    updateDataStatus();
     applyTheme();
     fillCreatorFilter();
     renderOverview();
@@ -1186,5 +1427,6 @@
       }
     });
     await loadPreferences();
+    void loadCachedData();
   })();
 })();

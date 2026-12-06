@@ -298,6 +298,68 @@ html[data-lb-theme="dark"] .brand-mark {
   stroke-linejoin: round;
 }
 
+.refresh-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.refresh-button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.refresh-button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.refresh-button svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.refresh-button.is-busy svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.snapshot.is-live {
+  color: var(--ink-2);
+}
+
+.snapshot.is-live .live-dot {
+  animation: live-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes live-pulse {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+}
+
 .icon-moon,
 html[data-lb-theme="dark"] .icon-sun {
   display: none;
@@ -2230,6 +2292,27 @@ html[data-lb-theme="dark"] .icon-moon {
   color: var(--muted);
 }
 
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 120;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.toast.is-error {
+  background: var(--coral);
+  color: #fff;
+}
+
 /* ---------- footer ---------- */
 
 .footer {
@@ -2500,6 +2583,15 @@ html[data-lb-theme="dark"] .icon-moon {
   .icon-button {
     width: 36px;
     height: 36px;
+  }
+
+  .refresh-button {
+    width: 36px;
+    padding: 0;
+  }
+
+  .refresh-button span {
+    display: none;
   }
 
   .agent-row {

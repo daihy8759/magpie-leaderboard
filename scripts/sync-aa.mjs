@@ -109,12 +109,16 @@ export function transformAa(rawModels) {
   };
 }
 
-export async function syncAa({ quiet = false } = {}) {
-  if (!quiet) console.log(`[aa] fetching ${SOURCE_URL}`);
-  const html = await fetchText(SOURCE_URL);
+export async function pullAa({ fetcher = fetchText } = {}) {
+  const html = await fetcher(SOURCE_URL);
   const flight = decodeNextFlight(html);
   const raw = JSON.parse(extractJsonAfter(flight, 'initialModels'));
-  const data = transformAa(raw);
+  return transformAa(raw);
+}
+
+export async function syncAa({ quiet = false } = {}) {
+  if (!quiet) console.log(`[aa] fetching ${SOURCE_URL}`);
+  const data = await pullAa();
   const target = await writeModule('page/data-aa.js', 'AA_DATA', data);
   if (!quiet) {
     console.log(`[aa] ${data.total} models (${data.openCount} open, ${data.creators} creators) -> ${target}`);

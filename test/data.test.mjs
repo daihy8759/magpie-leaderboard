@@ -16,6 +16,7 @@ function loadWindowScript(file, key) {
 
 const AA = loadWindowScript('page/data-aa.js', 'AA_DATA');
 const HARNESS = loadWindowScript('page/data-harness.js', 'HARNESS_DATA');
+const FILTER = loadWindowScript('page/agent-filter.js', 'LB_AGENT_FILTER');
 
 test('AA snapshot has a complete, ordered model board', () => {
   assert.equal(AA.total, AA.models.length);
@@ -92,4 +93,25 @@ test('harness page keeps the source honesty note', () => {
   assert.ok(HARNESS.noise.rerunFlip != null);
   assert.ok(HARNESS.noise.harnessFlip != null);
   assert.match(HARNESS.sourceUrl, /harness-leaderboard/);
+});
+
+test('agent view hides non-mainstream models without breaking the matrix', () => {
+  assert.deepEqual([...FILTER.hidden].sort(), [
+    'RecursiveSI/flint',
+    'ricursiveAI/Ripple-65B-Preview',
+    'thinkingmachines/Inkling-2-Mini',
+  ]);
+  const models = FILTER.models(HARNESS);
+  assert.ok(models.length > 0);
+  for (const id of FILTER.hidden) {
+    assert.ok(!models.some((model) => model.id === id), `${id} should be hidden`);
+  }
+  assert.equal(
+    models.length,
+    HARNESS.models.filter((model) => !FILTER.hidden.includes(model.id)).length,
+  );
+
+  const rows = FILTER.rows(HARNESS);
+  assert.equal(rows.length, models.length * HARNESS.harnesses.length);
+  assert.ok(rows.every((row) => models.some((model) => model.id === row.model)));
 });

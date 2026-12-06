@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { fetchText, pct, round, today, writeModule } from './lib.mjs';
 
-const SOURCE_URL = 'https://joelniklaus-harness-leaderboard.hf.space/api/index';
+const SOURCE_URL = 'https://harness-hub-harness-leaderboard.hf.space/api/index';
 const BENCHMARKS = ['terminal-bench-2.1', 'deep-swe'];
 
 function displayModel(id) {
@@ -139,7 +139,7 @@ export function transformHarness(index) {
   const noise = effort?.noise || {};
   return {
     source: 'harness-leaderboard',
-    sourceUrl: 'https://huggingface.co/spaces/joelniklaus/harness-leaderboard',
+    sourceUrl: 'https://huggingface.co/spaces/harness-hub/harness-leaderboard',
     fetchedAt: today(),
     generatedAt: index.generated_at || null,
     version: index.version || null,
@@ -166,11 +166,15 @@ export function transformHarness(index) {
   };
 }
 
+export async function pullHarness({ fetcher = fetchText } = {}) {
+  const text = await fetcher(SOURCE_URL);
+  const index = JSON.parse(text);
+  return transformHarness(index);
+}
+
 export async function syncHarness({ quiet = false } = {}) {
   if (!quiet) console.log(`[harness] fetching ${SOURCE_URL}`);
-  const text = await fetchText(SOURCE_URL);
-  const index = JSON.parse(text);
-  const data = transformHarness(index);
+  const data = await pullHarness();
   const target = await writeModule('page/data-harness.js', 'HARNESS_DATA', data);
   if (!quiet) {
     console.log(

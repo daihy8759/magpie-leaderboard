@@ -3,11 +3,12 @@
 一个 Magpie 页面插件：把前沿模型的综合能力、价格与速度，和
 同一批开源模型在不同 coding-agent harness 下的真实表现放进同一个界面。
 
-页面运行时不联网，所有数据随包发布，打开即看。数据来自两个独立信源：
+页面首屏使用随包发布的快照，打开即看；点右上角「刷新」后，由本地数据服务抓取
+两个上游的最新数据并缓存。数据来自两个独立信源：
 
 - **模型侧**：[Artificial Analysis](https://artificialanalysis.ai/zh) —— Intelligence Index、
   Frontier Code、Terminal-Bench、AutomationBench、Omniscience、价格、输出速度等
-- **Agent 侧**：[Harness Leaderboard](https://huggingface.co/spaces/joelniklaus/harness-leaderboard) ——
+- **Agent 侧**：[Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard) ——
   同一模型、同一权重与推理强度下，不同 coding-agent harness 的 overall 分、通过率、
   置信区间、每次通过成本与耗时
 
@@ -18,22 +19,29 @@
 
 - **总览**：榜首/最强开源/最佳组合、综合智能 Top 12、开源阵营、智能 × 成本散点、
   每个模型的前三套 Agent 外壳
-- **模型榜**：58 个去重后的模型，支持搜索、开源/闭源、厂商筛选与六种排序；
+- **模型榜**：去重后的模型，支持搜索、开源/闭源、厂商筛选与六种排序；
   点击任意行打开完整指标面板
-- **Agent 战场**：选择四个开源模型之一，查看 10 套 harness 的模型内 overall 排名、
+- **Agent 战场**：选择主流开源模型，查看各套 harness 的模型内 overall 排名、
   95% 置信区间、通过率、成本、耗时；全景热力图用**跨模型可比的通过率**着色，
-  可点击切换模型；另有 Terminal-Bench 2.1 与 Deep-SWE 拆分
+  可点击切换模型；另有 Terminal-Bench 2.1 与 Deep-SWE 拆分。Flint、Inkling 2 Mini、
+  Ripple 65B Preview 等低曝光模型默认隐藏，筛选规则在 `page/agent-filter.js`
 
 ## 装上
 
 把仓库克隆到本地后，插件目录就是仓库根目录（含 `package.json` 的 `magpie` 字段）：
 
 ```bash
-git clone https://github.com/Weidows/magpie-leaderboard.git
+git clone https://github.com/daihy8759/magpie-leaderboard.git
 magpie plugin add ./magpie-leaderboard
 ```
 
 或在 Magpie → Plugins → Add a plugin 里选择本目录。装好后侧边栏会出现「竞技榜」页面。
+也可以直接从 GitHub 安装：
+
+```bash
+magpie plugin add github:daihy8759/magpie-leaderboard
+```
+
 发布到 npm 之后也可以直接按包名安装：
 
 ```bash
@@ -41,9 +49,30 @@ magpie plugin add magpie-leaderboard
 ```
 
 浏览器直接预览页面也可以，但 `_magpie/bridge.js` 会 404（宿主注入的文件），不影响页面；
-正式环境由 Magpie 提供主题与选项持久化。
+正式环境由 Magpie 提供主题、选项持久化与数据服务。若要在浏览器里验证刷新，先启动
+数据服务，再用本地静态服务器打开页面：
+
+```bash
+npm run serve
+python3 -m http.server 8080 --directory page
+```
+
+如果 Magpie 已经加载插件并占用 `3490`，不需要再运行 `npm run serve`，直接启动静态服务器即可。
 
 ## 刷新数据
+
+### 页面内刷新
+
+页面右上角的「刷新」会请求本地数据服务的 `POST /api/refresh`。服务并行抓取
+Artificial Analysis 与 Harness Leaderboard，按同一套 `scripts/` 口径转换后缓存，
+再把 `{ aa, harness }` 返回给页面。页面收到后原地重绘，不写回仓库里的生成文件。
+
+- 服务端口默认 `3490`，可在 Magpie 插件选项里改 `port`。
+- 缓存位于 Magpie 配置目录下的 `magpie-leaderboard/latest.json`，下次打开页面会先读取它。
+- 没有缓存、服务未启动或网络失败时，页面继续使用随包快照，并在底部提示刷新失败。
+- 服务只接受本机来源与 Magpie 的不透明页面来源，常规外站会被拒绝。
+
+### 更新随包快照
 
 ```bash
 npm run sync          # 同时刷新两个信源
@@ -81,6 +110,8 @@ npm test
 - 混合价格公式、开源计数
 - 上游 Next.js flight 数据的解析、JSON 提取
 - `transformAa` / `transformHarness` 的纯函数行为
+- Agent 战场主流模型过滤与矩阵完整性
+- 数据服务的刷新、缓存持久化、来源限制与失败回退
 - `page/app.js` 语法
 
 页面是零运行时依赖的经典脚本 + 手绘 SVG 图表，没有构建步骤。
@@ -97,7 +128,7 @@ npm test
 npm login
 
 # 绑定 GitHub Actions 作为可信发布者
-npm trust github magpie-leaderboard --file publish.yml --repo Weidows/magpie-leaderboard --allow-publish
+npm trust github magpie-leaderboard --file publish.yml --repo daihy8759/magpie-leaderboard --allow-publish
 
 npm trust list magpie-leaderboard
 ```
@@ -117,7 +148,7 @@ OIDC 发布，无需 `NPM_TOKEN`，并自动附带 provenance。
 
 > 从私有仓库发布时 npm 不生成 provenance；本仓库是公开仓库，因此正常生成。
 
-`package.json` 的 `files` 只包含 `page/`、`scripts/`、README 与两个声明文件；
+`package.json` 的 `files` 只包含 `page/`、`server/`、`scripts/`、README 与两个声明文件；
 `tmp/`、`node_modules/` 不会进包。发布后用户在 Magpie 里安装包名即可。
 
 ## 目录
@@ -127,16 +158,21 @@ page/
   index.html        页面壳
   style.css         设计系统、布局、深浅色
   app.js            渲染、交互、散点/热力图/弹窗
+  agent-filter.js   Agent 战场的主流模型显示过滤
   data-aa.js        模型快照（生成）
   data-harness.js   Agent 快照（生成）
   icon.svg
+server/
+  index.mjs         本地数据服务：抓取、缓存、CORS 与 Magpie 插件入口
 scripts/
   sync.mjs          同时刷新
   sync-aa.mjs       抓 AA 排行榜页面里的 Next.js flight 数据
   sync-harness.mjs  抓 Harness Leaderboard 的 /api/index
+  refresh-data.mjs  合并两个上游，供数据服务复用
   lib.mjs           fetch、flight 解码、JSON 提取、写模块
 test/
   data.test.mjs
+  server.test.mjs
   transform.test.mjs
 ```
 
@@ -146,6 +182,7 @@ test/
   `scripts/sync-aa.mjs`。
 - Harness Leaderboard 是 HF Space，`/api/index` 的字段与 effort 结构可能变化；
   `scripts/sync-harness.mjs` 的容错只覆盖字段缺失，不覆盖语义变化。
+- 页面内刷新需要较新的 Magpie 提供 `page.service`；旧版本仍可直接使用随包快照。
 - 价格为公开列表价，不包含账号折扣、缓存、批处理或区域差异。
 - 本插件不是两个榜单的官方产品，商标与数据解释权归原站点所有。详见
   `THIRD-PARTY-NOTICES.md`。

@@ -10,6 +10,7 @@
     <script src="_magpie/bridge.js"></script>
     <script defer src="data-aa.js"></script>
     <script defer src="data-harness.js"></script>
+    <script defer src="agent-filter.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -25,7 +26,11 @@
           <button class="tab" type="button" role="tab" aria-selected="false" data-view="agents">Agent 战场</button>
         </nav>
         <div class="topbar-meta">
-          <span class="snapshot"><span class="live-dot" aria-hidden="true"></span>快照 <time id="snapshot-date">—</time></span>
+          <span class="snapshot" id="data-status"><span class="live-dot" aria-hidden="true"></span><span id="data-label">快照</span> <time id="snapshot-date">—</time></span>
+          <button id="refresh-data" class="refresh-button" type="button" aria-label="抓取最新数据" title="抓取最新数据">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16.5 8.2A6.8 6.8 0 1 0 16.2 13"></path><path d="M16.5 3.8v4.4h-4.4"></path></svg>
+            <span>刷新</span>
+          </button>
           <button id="theme-toggle" class="icon-button" type="button" aria-label="切换主题" title="切换主题">
             <svg class="icon-sun" aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.2"></circle><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4m8.8 8.8 1.4 1.4m0-11.6-1.4 1.4m-8.8 8.8-1.4 1.4"></path></svg>
             <svg class="icon-moon" aria-hidden="true" viewBox="0 0 20 20"><path d="M16.8 12.2A7.2 7.2 0 0 1 7.8 3.1a7.3 7.3 0 1 0 9 9.1Z"></path></svg>
@@ -40,7 +45,7 @@
           <header class="page-head">
             <p class="eyebrow"><span class="eyebrow-line"></span>Artificial Analysis · 模型侧</p>
             <h1>模型榜</h1>
-            <p class="page-lede">按 Artificial Analysis Intelligence Index 排序。同一模型的多个推理档位只保留最高分，分数与价格均来自本地快照。</p>
+            <p class="page-lede">按 Artificial Analysis Intelligence Index 排序。同一模型的多个推理档位只保留最高分；首屏使用本地快照，点「刷新」可抓取最新数据。</p>
           </header>
 
           <div class="toolbar">
@@ -105,7 +110,7 @@
           <header class="page-head">
             <p class="eyebrow"><span class="eyebrow-line"></span>Harness Leaderboard · Agent 侧</p>
             <h1>同一个模型，<br>换一套 Agent 外壳。</h1>
-            <p class="page-lede">四个开源模型、十套 coding-agent harness，同样的权重与推理强度，只改变外层工具链。模型内排名看 overall 复合分（50% 通过率 + 50% 成本效率），跨模型只比较任务通过率。</p>
+            <p class="page-lede">同一批主流开源底座与多套 coding-agent harness，同样的权重与推理强度，只改变外层工具链。模型内排名看 overall 复合分（50% 通过率 + 50% 成本效率），跨模型只比较任务通过率。</p>
           </header>
 
           <div id="agent-model-switch" class="model-switch" role="tablist" aria-label="选择模型"></div>
@@ -126,10 +131,10 @@
           </div>
           <div class="footer-links">
             <a href="https://artificialanalysis.ai/zh" target="_blank" rel="noreferrer">Artificial Analysis ↗</a>
-            <a href="https://huggingface.co/spaces/joelniklaus/harness-leaderboard" target="_blank" rel="noreferrer">Harness Leaderboard ↗</a>
+            <a href="https://huggingface.co/spaces/harness-hub/harness-leaderboard" target="_blank" rel="noreferrer">Harness Leaderboard ↗</a>
           </div>
         </div>
-        <p class="footer-note">页面运行时不联网，所有分数来自随包发布的快照。两个榜单口径不同，分数不可跨榜相加或直接排序。商标归各自所有者所有。</p>
+        <p class="footer-note">页面默认使用随包快照；刷新时由本地数据服务访问两个上游并缓存结果。两个榜单口径不同，分数不可跨榜相加或直接排序。商标归各自所有者所有。</p>
       </footer>
     </div>
 
@@ -144,5 +149,6 @@
     </div>
 
     <div id="tooltip" class="chart-tooltip" role="status" aria-live="polite" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </body>
 </html>

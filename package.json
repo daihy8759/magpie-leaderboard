@@ -4,16 +4,18 @@
   "description": "Magpie 插件：模型与编码 Agent 竞技榜，汇总 Artificial Analysis 与 Harness Leaderboard，离线可看。",
   "license": "MIT",
   "type": "module",
+  "main": "server/index.mjs",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Weidows/magpie-leaderboard.git"
+    "url": "git+https://github.com/daihy8759/magpie-leaderboard.git"
   },
-  "homepage": "https://github.com/Weidows/magpie-leaderboard#readme",
+  "homepage": "https://github.com/daihy8759/magpie-leaderboard#readme",
   "bugs": {
-    "url": "https://github.com/Weidows/magpie-leaderboard/issues"
+    "url": "https://github.com/daihy8759/magpie-leaderboard/issues"
   },
   "files": [
     "page",
+    "server",
     "scripts",
     "README.md",
     "LICENSE",
@@ -32,6 +34,7 @@
     "sync": "node scripts/sync.mjs",
     "sync:aa": "node scripts/sync-aa.mjs",
     "sync:harness": "node scripts/sync-harness.mjs",
+    "serve": "node server/index.mjs",
     "test": "node --test test/*.test.mjs && node --check page/app.js",
     "prepublishOnly": "npm test"
   },
@@ -52,11 +55,16 @@
         "ja": "リーダーボード"
       },
       "file": "page/index.html",
-      "icon": "page/icon.svg"
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3490,
+        "option": "port"
+      }
     },
     "permissions": [],
     "options": {
-      "theme": "system"
+      "theme": "system",
+      "port": 3490
     },
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI4IiBmaWxsPSIjMTcxNzE3Ii8+PHJlY3QgeD0iMjYiIHk9IjY2IiB3aWR0aD0iMTYiIGhlaWdodD0iMzYiIHJ4PSI0IiBmaWxsPSIjN2NmZmQ0Ii8+PHJlY3QgeD0iNTIiIHk9IjQ2IiB3aWR0aD0iMTYiIGhlaWdodD0iNTYiIHJ4PSI0IiBmaWxsPSIjZmZkMTY2Ii8+PHJlY3QgeD0iNzgiIHk9IjI2IiB3aWR0aD0iMTYiIGhlaWdodD0iNzYiIHJ4PSI0IiBmaWxsPSIjZmY3YTVhIi8+PC9zdmc+Cg=="
   }
