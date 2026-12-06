@@ -126,6 +126,31 @@ test('data service persists the last good snapshot across restarts', async (t) =
   assert.equal((await cached.json()).refreshedAt, '2026-12-06T12:00:00.000Z');
 });
 
+test('data service serves the page beside its API', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'leaderboard-page-'));
+  const service = await createLeaderboardServer({
+    port: 0,
+    cacheDir,
+    refresh: async () => fakePayload(),
+    log: { warn() {} },
+  });
+  t.after(async () => {
+    await service.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${service.port}`;
+  const page = await fetch(`${base}/page/index.html?service=1`);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /data-harness\.js/);
+  assert.doesNotMatch(html, /_magpie\/bridge\.js/);
+
+  const script = await fetch(`${base}/page/app.js`);
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type'), /javascript/);
+});
+
 test('data service refuses non-local origins and keeps data after a failed refresh', async (t) => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'leaderboard-origin-'));
   let fail = false;

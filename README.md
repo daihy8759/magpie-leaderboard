@@ -67,6 +67,10 @@ python3 -m http.server 8080 --directory page
 Artificial Analysis 与 Harness Leaderboard，按同一套 `scripts/` 口径转换后缓存，
 再把 `{ aa, harness }` 返回给页面。页面收到后原地重绘，不写回仓库里的生成文件。
 
+Magpie 给插件页的 CSP 是 `connect-src 'none'`，所以页面不能从 Magpie 沙盒里直接
+`fetch` `127.0.0.1`。插件页会先读取主题与端口，再导航到本地服务的
+`/page/index.html?service=1`；此后页面与 `/api/*` 同源，刷新按钮才能正常工作。
+
 - 服务端口默认 `3490`，可在 Magpie 插件选项里改 `port`。
 - 缓存位于 Magpie 配置目录下的 `magpie-leaderboard/latest.json`，下次打开页面会先读取它。
 - 没有缓存、服务未启动或网络失败时，页面继续使用随包快照，并在底部提示刷新失败。
@@ -182,7 +186,8 @@ test/
   `scripts/sync-aa.mjs`。
 - Harness Leaderboard 是 HF Space，`/api/index` 的字段与 effort 结构可能变化；
   `scripts/sync-harness.mjs` 的容错只覆盖字段缺失，不覆盖语义变化。
-- 页面内刷新需要较新的 Magpie 提供 `page.service`；旧版本仍可直接使用随包快照。
+- 页面内刷新需要较新的 Magpie 提供 `page.service`；页面会导航到该本地服务。旧版本仍可
+  直接使用随包快照。
 - 价格为公开列表价，不包含账号折扣、缓存、批处理或区域差异。
 - 本插件不是两个榜单的官方产品，商标与数据解释权归原站点所有。详见
   `THIRD-PARTY-NOTICES.md`。

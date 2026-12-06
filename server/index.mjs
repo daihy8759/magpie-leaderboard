@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   isLeaderboardPayload,
@@ -11,6 +11,14 @@ import {
 
 export const DEFAULT_PORT = 3490;
 const CACHE_NAME = 'latest.json';
+const PAGE_DIR = resolve(fileURLToPath(new URL('../page/', import.meta.url)));
+const MIME_TYPES = {
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
 
 function isLocalHost(host) {
   const name = String(host || '')
@@ -58,6 +66,40 @@ function sendJson(response, status, body, headers = {}, extra = {}) {
     'content-length': Buffer.byteLength(data),
   });
   response.end(data);
+}
+
+async function sendPage(pathname, response, headers) {
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname.slice('/page/'.length)) || 'index.html';
+  } catch {
+    sendJson(response, 400, { error: { message: 'Bad path' } }, headers);
+    return;
+  }
+  const file = resolve(PAGE_DIR, relative);
+  if (file !== PAGE_DIR && !file.startsWith(PAGE_DIR + sep)) {
+    sendJson(response, 404, { error: { message: 'Not found' } }, headers);
+    return;
+  }
+  try {
+    let body = await readFile(file);
+    if (file.endsWith('.html')) {
+      body = Buffer.from(
+        body.toString('utf8').replace('<script src="_magpie/bridge.js"></script>', ''),
+        'utf8',
+      );
+    }
+    response.writeHead(200, {
+      ...headers,
+      'content-type': MIME_TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
+      'cache-control': 'no-cache',
+      'content-length': body.length,
+      'x-content-type-options': 'nosniff',
+    });
+    response.end(body);
+  } catch {
+    sendJson(response, 404, { error: { message: 'Not found' } }, headers);
+  }
 }
 
 export async function createLeaderboardServer({
@@ -114,6 +156,17 @@ export async function createLeaderboardServer({
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      if (pathname === '/' && request.method === 'GET') {
+        response.writeHead(302, { ...headers, location: 'page/index.html?service=1' });
+        response.end();
+        return;
+      }
+
+      if (pathname.startsWith('/page/') && request.method === 'GET') {
+        await sendPage(pathname, response, headers);
+        return;
+      }
+
       if (pathname === '/health' || pathname === '/api/health') {
         const payload = await loadCache();
         sendJson(

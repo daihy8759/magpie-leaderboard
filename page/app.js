@@ -5,6 +5,9 @@
   let H = window.HARNESS_DATA;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const pageParams = new URLSearchParams(globalThis.location?.search || '');
+  const SERVICE_PAGE = pageParams.get('service') === '1';
+  const requestedTheme = pageParams.get('theme');
   const agentModels = () => globalThis.LB_AGENT_FILTER?.models(H) ?? H.models;
   const agentRows = () => globalThis.LB_AGENT_FILTER?.rows(H) ?? H.rows;
 
@@ -34,7 +37,7 @@
 
   const state = {
     view: 'overview',
-    theme: 'system',
+    theme: ['light', 'dark', 'system'].includes(requestedTheme) ? requestedTheme : 'system',
     hostDark: null,
     liveAt: null,
     refreshing: false,
@@ -70,6 +73,9 @@
   }
 
   function serviceEndpoint(path) {
+    if (SERVICE_PAGE) {
+      return new URL(`../${String(path).replace(/^\/+/, '')}`, globalThis.location.href).href;
+    }
     const configured = globalThis.magpie?.service;
     let base;
     if (configured) {
@@ -85,6 +91,46 @@
     }
     if (!base.pathname.endsWith('/')) base.pathname += '/';
     return new URL(String(path).replace(/^\/+/, ''), base).href;
+  }
+
+  async function redirectToService() {
+    const bridge = globalThis.magpie;
+    if (!bridge || SERVICE_PAGE) return false;
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    let theme = bridge.theme;
+    try {
+      theme = (await Promise.race([Promise.resolve(bridge.ready), pause(1800)])) || theme;
+    } catch {
+      // A host that never answers still gets the local service fallback.
+    }
+    let options = {};
+    try {
+      options = (await Promise.race([Promise.resolve(bridge.options?.get?.()), pause(800)])) || {};
+    } catch {
+      // The manifest's default port remains the fallback.
+    }
+    const configured = Number(options.port);
+    const port =
+      Number.isInteger(configured) && configured > 0 && configured < 65536
+        ? configured
+        : SERVICE_PORT;
+    let base;
+    try {
+      base = bridge.service
+        ? new URL(bridge.service, globalThis.location.href)
+        : new URL(`http://127.0.0.1:${port}/`);
+    } catch {
+      return false;
+    }
+    if (!base.pathname.endsWith('/')) base.pathname += '/';
+    const target = new URL('page/index.html', base);
+    target.searchParams.set('service', '1');
+    if (theme && typeof theme.dark === 'boolean') {
+      target.searchParams.set('theme', theme.dark ? 'dark' : 'light');
+    }
+    if (globalThis.location?.hash) target.hash = globalThis.location.hash;
+    globalThis.location.replace(target.href);
+    return true;
   }
 
   async function serviceRequest(path, { method = 'GET', timeout = 4000, body } = {}) {
@@ -438,6 +484,15 @@
       globalThis.localStorage?.setItem('magpie-leaderboard', JSON.stringify({ theme: state.theme }));
     } catch {
       // Ignore sandbox storage failures.
+    }
+    if (SERVICE_PAGE) {
+      try {
+        const next = new URL(globalThis.location.href);
+        next.searchParams.set('theme', state.theme);
+        globalThis.history?.replaceState?.(null, '', next);
+      } catch {
+        // A sandboxed history is not required for the page to work.
+      }
     }
   }
 
@@ -1408,6 +1463,7 @@
   /* ------------------------------------------------------------------ */
 
   (async function boot() {
+    if (await redirectToService()) return;
     const hostTheme = await hostReady;
     if (hostTheme && typeof hostTheme.dark === 'boolean') state.hostDark = hostTheme.dark;
 

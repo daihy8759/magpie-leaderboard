@@ -33,9 +33,10 @@ Magpie 页面插件，零运行时依赖。页面是经典脚本（不能用 ES 
 ## Red Lines & Gotchas
 
 - **不要手改** `page/data-aa.js` / `page/data-harness.js`。改口径去 `scripts/`，再 `npm run sync`。
-- 页面沙盒不支持 `type="module"`、跨文件 import；不要从页面直接请求上游。刷新必须走
-  `magpie.service`（或本机 `127.0.0.1:3490`）的 `/api/refresh`，由 `server/` 统一抓取和缓存。
-  新增依赖要内联或写成独立经典脚本，不要引入需要构建的框架。
+- 页面沙盒不支持 `type="module"`、跨文件 import；不要从页面直接请求上游。Magpie 的页面
+  CSP 是 `connect-src 'none'`，不能从插件沙盒页直接 `fetch` 本地服务。页面要导航到
+  `page.service` 的 `/page/index.html?service=1`，再从服务同源地址请求 `/api/refresh`；
+  由 `server/` 统一抓取和缓存。新增依赖要内联或写成独立经典脚本，不要引入需要构建的框架。
 - 沙盒里 `localStorage` 可能抛 `SecurityError`；持久化优先 `magpie.options.get/set`，
   `localStorage` 只做浏览器预览兜底。复制功能如需添加，必须保留 `execCommand('copy')` 回退。
 - 主题写到 `document.documentElement.dataset.lbTheme`，**不要**写 `data-theme`（那是 bridge 的）。
