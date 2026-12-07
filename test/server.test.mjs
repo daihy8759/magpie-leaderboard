@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -187,4 +188,60 @@ test('data service refuses non-local origins and keeps data after a failed refre
   const stillCached = await fetch(`${base}/api/data`);
   assert.equal(stillCached.status, 200);
   assert.equal((await stillCached.json()).aa.models[0].slug, 'fixture/model');
+});
+
+async function holdPort() {
+  const holder = createServer((request, response) => response.end());
+  await new Promise((resolve, reject) => {
+    holder.once('error', reject);
+    holder.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    port: holder.address().port,
+    close: () => new Promise((resolve) => holder.close(() => resolve())),
+  };
+}
+
+test('data service waits for a restarting host to release the port', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'leaderboard-bind-'));
+  const holder = await holdPort();
+  const started = Date.now();
+  const release = setTimeout(() => holder.close(), 300);
+  t.after(async () => {
+    clearTimeout(release);
+    await holder.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+
+  const service = await createLeaderboardServer({
+    port: holder.port,
+    cacheDir,
+    bindTimeoutMs: 5000,
+    refresh: async () => fakePayload(),
+    log: { warn() {} },
+  });
+  t.after(async () => service.close());
+
+  assert.equal(service.port, holder.port);
+  assert.ok(Date.now() - started >= 250);
+  assert.equal((await fetch(`http://127.0.0.1:${service.port}/health`)).status, 200);
+});
+
+test('data service names the port when another program keeps it', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'leaderboard-busy-'));
+  const holder = await holdPort();
+  t.after(async () => {
+    await holder.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+
+  await assert.rejects(
+    createLeaderboardServer({
+      port: holder.port,
+      cacheDir,
+      bindTimeoutMs: 400,
+      log: { warn() {} },
+    }),
+    (error) => error.code === 'EADDRINUSE' && error.message.includes(String(holder.port)),
+  );
 });

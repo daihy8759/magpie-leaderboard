@@ -10,6 +10,10 @@ import {
 } from '../scripts/refresh-data.mjs';
 
 export const DEFAULT_PORT = 3490;
+// The previous host can keep the port for most of its own 20s load window
+// when another plugin in it is stuck, so the wait stays just under that.
+export const BIND_TIMEOUT_MS = 18_000;
+const BIND_MAX_DELAY_MS = 1500;
 const CACHE_NAME = 'latest.json';
 const PAGE_DIR = resolve(fileURLToPath(new URL('../page/', import.meta.url)));
 const MIME_TYPES = {
@@ -68,6 +72,59 @@ function sendJson(response, status, body, headers = {}, extra = {}) {
   response.end(data);
 }
 
+function sleep(milliseconds) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+// Magpie restarts its plugin host often, and the previous host can still hold
+// the port for a moment while it shuts down. Waiting out EADDRINUSE keeps the
+// plugin loaded instead of leaving the page without a data service.
+export async function listenWithRetry(
+  create,
+  port,
+  { timeoutMs = BIND_TIMEOUT_MS, log = console } = {},
+) {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let delay = 200;
+  let nextLog = 0;
+  for (;;) {
+    const server = create();
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      return server;
+    } catch (error) {
+      try {
+        server.close?.();
+      } catch {
+        // The failed server never listened, so there is nothing to release.
+      }
+      if (error?.code !== 'EADDRINUSE') throw error;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        const message = `端口 ${port} 被其他程序占用，请关闭占用它的程序或在插件设置里换一个端口`;
+        throw Object.assign(new Error(message, { cause: error }), {
+          code: 'EADDRINUSE',
+        });
+      }
+      const wait = Math.min(delay, remaining);
+      if (Date.now() >= nextLog) {
+        nextLog = Date.now() + 4000;
+        log?.warn?.(`[leaderboard] 端口 ${port} 尚未释放，等待上一个宿主退出`);
+      }
+      await sleep(wait);
+      delay = Math.min(delay * 2, BIND_MAX_DELAY_MS);
+    }
+  }
+}
+
 async function sendPage(pathname, response, headers) {
   let relative;
   try {
@@ -109,6 +166,7 @@ export async function createLeaderboardServer({
     'magpie',
     'magpie-leaderboard',
   ),
+  bindTimeoutMs = BIND_TIMEOUT_MS,
   refresh = refreshLatest,
   log = console,
 } = {}) {
@@ -134,7 +192,7 @@ export async function createLeaderboardServer({
     await rename(temporary, cacheFile);
   }
 
-  const server = createServer(async (request, response) => {
+  async function handle(request, response) {
     const origin = request.headers.origin || '';
     const headers = corsHeaders(origin);
 
@@ -229,15 +287,13 @@ export async function createLeaderboardServer({
         headers,
       );
     }
-  });
+  }
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
-    });
+  const server = await listenWithRetry(() => createServer(handle), port, {
+    timeoutMs: bindTimeoutMs,
+    log,
   });
+  server.on('error', (error) => log?.warn?.(`[leaderboard] ${error.message}`));
 
   await loadCache();
   const address = server.address();
@@ -286,6 +342,7 @@ export default {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || DEFAULT_PORT);
-  const instance = await createLeaderboardServer({ port });
+  // A human waits for this one, so it gives up sooner than the plugin does.
+  const instance = await createLeaderboardServer({ port, bindTimeoutMs: 5000 });
   console.log(`Leaderboard data service: http://127.0.0.1:${instance.port}/`);
 }
